@@ -24,7 +24,7 @@ repo = "coinpost/agent-skills"
 name = "grok"
 url = "https://agent.example/factory-bot/v1/channels/factory/board"
 token_header = "X-Agent-Alias-Token"
-token_env = "GROK_ALIAS_TOKEN"
+token = "${GROK_ALIAS_TOKEN}"
 headers = ["X-Trace: ${TRACE_ID}"]
 timeout = "3s"
 
@@ -49,7 +49,7 @@ url = "https://example.com/other"
 	if len(eps) != 3 {
 		t.Fatalf("got %d endpoints", len(eps))
 	}
-	if eps[0].Repo != "coinpost/agent-skills" || eps[0].Name != "grok" || eps[0].Timeout != 3*time.Second || eps[0].TokenEnv != "GROK_ALIAS_TOKEN" {
+	if eps[0].Repo != "coinpost/agent-skills" || eps[0].Name != "grok" || eps[0].Timeout != 3*time.Second || eps[0].Token != "${GROK_ALIAS_TOKEN}" {
 		t.Fatalf("grok endpoint: %+v", eps[0])
 	}
 	if eps[1].Name != "grok#2" {
@@ -102,6 +102,45 @@ url = "https://example.com/other"
 	}
 }
 
+func TestTokenExpandsEnvRefs(t *testing.T) {
+	getenv := func(k string) string {
+		if k == "GROK_WEBHOOK_TOKEN" {
+			return "secret-token"
+		}
+		return ""
+	}
+	literal := Endpoint{Name: "literal", Token: "plain-token"}
+	headers, err := literal.HeaderMap(getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if headers["Authorization"] != "Bearer plain-token" {
+		t.Fatalf("literal: %#v", headers)
+	}
+
+	raw := Endpoint{Name: "raw", TokenHeader: "X-Agent-Alias-Token", Token: "${GROK_WEBHOOK_TOKEN}"}
+	headers, err = raw.HeaderMap(getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if headers["X-Agent-Alias-Token"] != "secret-token" {
+		t.Fatalf("raw env: %#v", headers)
+	}
+
+	bearer := Endpoint{Name: "bearer", Token: "Bearer ${GROK_WEBHOOK_TOKEN}"}
+	headers, err = bearer.HeaderMap(getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if headers["Authorization"] != "Bearer secret-token" {
+		t.Fatalf("bearer env: %#v", headers)
+	}
+
+	if _, err := raw.HeaderMap(func(string) string { return "" }); err == nil {
+		t.Fatal("expected missing token env error")
+	}
+}
+
 func TestDeliverPostsGrokPayload(t *testing.T) {
 	var gotBody []byte
 	var gotHeader http.Header
@@ -123,7 +162,7 @@ repo = "acme/demo"
 name = "grok"
 url = "` + srv.URL + `"
 token_header = "X-Agent-Alias-Token"
-token_env = "GROK_ALIAS_TOKEN"
+token = "${GROK_ALIAS_TOKEN}"
 `))
 	if err != nil {
 		t.Fatal(err)

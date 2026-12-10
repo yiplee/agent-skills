@@ -26,7 +26,7 @@ var postClient = &http.Client{
 }
 
 // HeaderMap resolves static headers and the auth token.
-// Token values are read from the environment when TokenEnv is set.
+// ${ENV} references inside token are expanded here.
 func (e Endpoint) HeaderMap(getenv func(string) string) (map[string]string, error) {
 	if getenv == nil {
 		getenv = os.Getenv
@@ -132,15 +132,15 @@ func deliverOne(ctx context.Context, ep Endpoint, commit string, body []byte) Re
 }
 
 func (e Endpoint) authHeader(getenv func(string) string) (name, value string, ok bool, err error) {
-	secret := e.Token
-	if e.TokenEnv != "" {
-		secret = getenv(e.TokenEnv)
-		if secret == "" {
-			return "", "", false, fmt.Errorf("environment variable %s is unset", e.TokenEnv)
-		}
-	}
-	if secret == "" {
+	if strings.TrimSpace(e.Token) == "" {
 		return "", "", false, nil
+	}
+	secret, err := expandEnv(e.Token, getenv)
+	if err != nil {
+		return "", "", false, err
+	}
+	if strings.TrimSpace(secret) == "" {
+		return "", "", false, fmt.Errorf("token is empty")
 	}
 	header := strings.TrimSpace(e.TokenHeader)
 	if header == "" || strings.EqualFold(header, "Authorization") {

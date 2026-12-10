@@ -20,7 +20,6 @@ type Endpoint struct {
 	Name        string
 	URL         string
 	TokenHeader string
-	TokenEnv    string
 	Token       string
 	Headers     []Header
 	Timeout     time.Duration
@@ -41,7 +40,6 @@ type fileEndpoint struct {
 	Name        string   `toml:"name"`
 	URL         string   `toml:"url"`
 	TokenHeader string   `toml:"token_header"`
-	TokenEnv    string   `toml:"token_env"`
 	Token       string   `toml:"token"`
 	Headers     []string `toml:"headers"`
 	Timeout     string   `toml:"timeout"`
@@ -160,7 +158,6 @@ func (raw fileEndpoint) endpoint() (Endpoint, error) {
 		Name:        strings.TrimSpace(raw.Name),
 		URL:         strings.TrimSpace(raw.URL),
 		TokenHeader: strings.TrimSpace(raw.TokenHeader),
-		TokenEnv:    strings.TrimSpace(raw.TokenEnv),
 		Token:       strings.TrimSpace(raw.Token),
 		Timeout:     DefaultTimeout,
 	}
@@ -201,7 +198,7 @@ func (ep *Endpoint) normalize() error {
 	if strings.TrimSpace(ep.Name) == "" {
 		ep.Name = u.Host
 	}
-	if !validHeaderText(ep.Token) || !validHeaderText(ep.TokenHeader) || !validHeaderText(ep.TokenEnv) {
+	if !validHeaderText(ep.Token) || !validHeaderText(ep.TokenHeader) {
 		return fmt.Errorf("webhook %s: token or header contains a newline", ep.Name)
 	}
 	return nil

@@ -90,18 +90,18 @@ repo = "coinpost/agent-skills"
 name = "grok"
 url = "https://agent.example/factory-bot/v1/channels/factory/board"
 token_header = "X-Agent-Alias-Token"
-token_env = "GROK_ALIAS_TOKEN"
+token = "${GROK_ALIAS_TOKEN}"
 timeout = "10s"
 
 [[webhook]]
 repo = "coinpost/agent-skills"
 name = "local"
 url = "http://127.0.0.1:3000/factory-bot/v1/channels/factory/board"
-token_env = "GROK_WEBHOOK_TOKEN"
+token = "Bearer ${GROK_WEBHOOK_TOKEN}"
 headers = ["X-Trace: ${TRACE_ID}"]
 ```
 
-`repo` is `owner/name`, matched to the GitHub remote of the repository you opened. `token_env` is read when that webhook is sent. A missing variable or HTTP error is shown as `failed:` for that webhook, and the other matching webhooks are still called. When `token_header` is omitted or `Authorization`, the value is sent as `Authorization: Bearer <token>`. Any other header name is sent as-is, which is what a hosted Grok alias expects for `X-Agent-Alias-Token`. Header values may reference `${ENV_NAME}`. Put secrets in the environment, not in the URL.
+`repo` is `owner/name`, matched to the GitHub remote of the repository you opened. `token` is sent as written, or expanded when it contains `${ENV_NAME}`. `token = "${GROK_WEBHOOK_TOKEN}"` and `token = "Bearer ${GROK_WEBHOOK_TOKEN}"` are both expanded when the webhook is sent. A missing variable or HTTP error is shown as `failed:` for that webhook, and the other matching webhooks are still called. When `token_header` is omitted or `Authorization`, a value that does not already start with `Bearer ` is sent as `Authorization: Bearer <token>`. Any other header name, such as `X-Agent-Alias-Token`, receives the expanded token as-is. Header values may also reference `${ENV_NAME}`.
 
 ### Payload
 
