@@ -13,19 +13,22 @@ import (
 	"factory-cli/internal/gitboard"
 	"factory-cli/internal/model"
 	"factory-cli/internal/tui"
+	"factory-cli/internal/webhook"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 type globalOpts struct {
-	repoDir  string
-	branch   string
-	remote   string
-	interval time.Duration
-	noFetch  bool
-	noPull   bool
-	rootDir  string
+	repoDir    string
+	branch     string
+	remote     string
+	interval   time.Duration
+	noFetch    bool
+	noPull     bool
+	rootDir    string
+	configPath string
+	configSet  bool
 }
 
 func main() {
@@ -136,6 +139,15 @@ func splitSubcommandAndGlobalFlags(args []string, opts *globalOpts) (string, []s
 				opts.rootDir = v
 				i = next
 				continue
+			case "--config":
+				v, next, err := takeFlagVal(args, i, val, hasEq, name)
+				if err != nil {
+					return "", nil, err
+				}
+				opts.configPath = v
+				opts.configSet = true
+				i = next
+				continue
 			}
 		}
 		rest = append(rest, a)
@@ -172,6 +184,11 @@ func runTUI(opts globalOpts, rest []string) error {
 		return err
 	}
 
+	endpoints, err := loadWebhooks(opts)
+	if err != nil {
+		return err
+	}
+
 	ctx := context.Background()
 	repoRoot, candidates, err := resolveRepoAndCandidates(ctx, opts)
 	if err != nil {
@@ -192,6 +209,7 @@ func runTUI(opts globalOpts, rest []string) error {
 		Interval:        opts.interval,
 		NoFetch:         opts.noFetch,
 		NoPull:          opts.noPull,
+		Webhooks:        endpoints,
 	}
 	m := tui.NewAppModel(tuiOpts, candidates, initialBoard, initialRuns, nil)
 	p := tea.NewProgram(m, tea.WithAltScreen())
@@ -268,6 +286,14 @@ func runShow(opts globalOpts, rest []string, stdout io.Writer) error {
 	return cli.RenderItemDetail(stdout, board, item, *asJSON)
 }
 
+func loadWebhooks(opts globalOpts) ([]webhook.Endpoint, error) {
+	path := opts.configPath
+	if !opts.configSet {
+		path = webhook.DefaultConfigPath()
+	}
+	return webhook.Load(path, opts.configSet)
+}
+
 func runBranches(opts globalOpts, rest []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("branches", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -311,6 +337,7 @@ Global Flags:
       --no-fetch           Read local git refs only without running git fetch
       --no-pull            Fetch remote without auto fast-forwarding local branch
       --root <path>        Override factory runtime root for active lock detection
+      --config <path>      Config file (default: ~/.config/factory-cli/config.toml)
 
 Status Options:
       --stage <folder>     Filter by folder (backlog, new, review, ready, done, stop)

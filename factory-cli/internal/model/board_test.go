@@ -93,6 +93,47 @@ func TestBuildBoardAndDiff(t *testing.T) {
 	if len(diffs) != 1 || diffs[0] != "FT1 review → ready" {
 		t.Fatalf("diffs=%v, want [FT1 review → ready]", diffs)
 	}
+	changes := BoardChanges(b1, b2)
+	if len(changes) != 1 || changes[0].Action != ChangeMoved || changes[0].From != FolderReview || changes[0].To != FolderReady {
+		t.Fatalf("changes=%+v, want one move review → ready", changes)
+	}
+
+	items3 := append([]Item(nil), items1...)
+	items3[1].Sections = []Section{{Who: "alex", Time: "2026-11-10 11:00", Body: "build beta and add logs"}}
+	b3 := BuildBoard("demo", "", "owner/demo", "refs/remotes/origin/factory_board", "origin/factory_board", "ccc3333", cfg, loc, items3, now)
+	contentDiffs := DiffBoards(b1, b3)
+	if len(contentDiffs) != 1 || contentDiffs[0] != "FT2 updated" {
+		t.Fatalf("content diffs=%v, want [FT2 updated]", contentDiffs)
+	}
+	if same := DiffBoards(b3, b3); same != nil {
+		t.Fatalf("same snapshot diffs=%v, want none", same)
+	}
+	unchanged := BuildBoard("demo", "", "owner/demo", "refs/remotes/origin/factory_board", "origin/factory_board", "eee5555", cfg, loc, items3, now)
+	if diffs := DiffBoards(b3, unchanged); diffs != nil {
+		t.Fatalf("same content diffs=%v, want none", diffs)
+	}
+
+	added := append([]Item(nil), items3...)
+	n3 := 3
+	added = append(added, Item{
+		Number:  &n3,
+		Slug:    "gamma",
+		Folder:  FolderBacklog,
+		File:    ".factory/backlog/gamma.md",
+		Name:    "gamma.md",
+		Label:   "new",
+		Title:   "Gamma",
+		Changed: now,
+	})
+	b4 := BuildBoard("demo", "", "owner/demo", "refs/remotes/origin/factory_board", "origin/factory_board", "ddd4444", cfg, loc, added, now)
+	created := DiffBoards(b3, b4)
+	if len(created) != 1 || created[0] != "+gamma backlog" {
+		t.Fatalf("created diffs=%v, want [+gamma backlog]", created)
+	}
+	removed := DiffBoards(b4, b3)
+	if len(removed) != 1 || removed[0] != "-gamma backlog" {
+		t.Fatalf("removed diffs=%v, want [-gamma backlog]", removed)
+	}
 
 	found, err := FindItem(b2, "ft1")
 	if err != nil || found.Label != "FT1" {
