@@ -2,12 +2,16 @@ package tui
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"factory-cli/internal/gitboard"
 	"factory-cli/internal/model"
+	"factory-cli/internal/webhook"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -231,5 +235,51 @@ func TestDetailHeaderStaysPinnedWhileScrolling(t *testing.T) {
 	}
 	if strings.Contains(view, "Section A details line") {
 		t.Fatalf("expected top section to have scrolled above viewport:\n%s", view)
+	}
+}
+
+func TestRefreshPostsWebhook(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		buf, _ := io.ReadAll(r.Body)
+		got = string(buf)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	ep, err := webhook.EndpointFromURL(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b1 := makeBoardForTUI("sha1111", model.FolderReview)
+	b2 := makeBoardForTUI("sha2222", model.FolderReady)
+	changes := model.BoardChanges(b1, b2)
+	m := NewAppModel(Options{Webhooks: []webhook.Endpoint{ep}}, nil, b1, nil, nil)
+	m.Width = 140
+	m.Height = 25
+	m.RefreshSeq = 1
+
+	updated, cmd := m.Update(refreshMsg{
+		board:    b2,
+		diffs:    model.SummarizeChanges(changes),
+		changes:  changes,
+		syncedAt: time.Now(),
+		seq:      m.RefreshSeq,
+	})
+	if cmd == nil {
+		t.Fatal("expected webhook command")
+	}
+	msg := cmd()
+	note, ok := msg.(webhookMsg)
+	if !ok || note.failed {
+		t.Fatalf("webhook msg: %#v", msg)
+	}
+	updated, _ = updated.Update(note)
+	m = updated.(AppModel)
+	if !strings.Contains(m.View(), "webhook:") {
+		t.Fatalf("expected webhook status in header:\n%s", m.View())
+	}
+	if !strings.Contains(got, "FT1 Search box moved review → ready") {
+		t.Fatalf("body: %s", got)
 	}
 }

@@ -91,6 +91,13 @@ func (m AppModel) renderHeader(width int) string {
 	if len(m.LastDiff) > 0 && time.Since(m.LastDiffAt) < 20*time.Second {
 		line2Parts = append(line2Parts, styleOK.Render("updated: "+truncateRunes(strings.Join(m.LastDiff, ", "), 36)))
 	}
+	if m.WebhookNote != "" && time.Since(m.WebhookNoteAt) < 20*time.Second {
+		noteStyle := styleOK
+		if m.WebhookFailed {
+			noteStyle = styleStop
+		}
+		line2Parts = append(line2Parts, noteStyle.Render(truncateRunes(m.WebhookNote, 42)))
+	}
 	if m.LocalSyncNote != "" {
 		switch m.LocalSyncState {
 		case gitboard.LocalSyncFastFwd:

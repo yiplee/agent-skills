@@ -319,49 +319,5 @@ func FindItem(board *Board, query string) (*Item, error) {
 
 // DiffBoards summarizes changes between two snapshots for status notifications.
 func DiffBoards(prev, next *Board) []string {
-	if prev == nil || next == nil || prev.CommitSHA == next.CommitSHA {
-		return nil
-	}
-	keyFor := func(it Item) string {
-		if it.Label != "" && it.Label != "new" {
-			return it.Label + ":" + it.Slug
-		}
-		return it.Name
-	}
-	displayName := func(it Item) string {
-		if it.Label != "" && it.Label != "new" {
-			return it.Label
-		}
-		return it.Slug
-	}
-
-	prevMap := make(map[string]Item, len(prev.Items))
-	for _, it := range prev.Items {
-		prevMap[keyFor(it)] = it
-	}
-	nextMap := make(map[string]Item, len(next.Items))
-	for _, it := range next.Items {
-		nextMap[keyFor(it)] = it
-	}
-
-	var diffs []string
-	for k, nxt := range nextMap {
-		prv, ok := prevMap[k]
-		if !ok {
-			diffs = append(diffs, fmt.Sprintf("+%s %s", displayName(nxt), nxt.Folder))
-			continue
-		}
-		if prv.Folder != nxt.Folder {
-			diffs = append(diffs, fmt.Sprintf("%s %s → %s", displayName(nxt), prv.Folder, nxt.Folder))
-		} else if len(prv.Sections) != len(nxt.Sections) || prv.Round != nxt.Round {
-			diffs = append(diffs, fmt.Sprintf("%s updated", displayName(nxt)))
-		}
-	}
-	for k, prv := range prevMap {
-		if _, ok := nextMap[k]; !ok {
-			diffs = append(diffs, fmt.Sprintf("-%s %s", displayName(prv), prv.Folder))
-		}
-	}
-	sort.Strings(diffs)
-	return diffs
+	return SummarizeChanges(BoardChanges(prev, next))
 }

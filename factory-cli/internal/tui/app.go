@@ -7,6 +7,7 @@ import (
 
 	"factory-cli/internal/gitboard"
 	"factory-cli/internal/model"
+	"factory-cli/internal/webhook"
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
@@ -31,6 +32,7 @@ type Options struct {
 	Interval        time.Duration
 	NoFetch         bool
 	NoPull          bool
+	Webhooks        []webhook.Endpoint
 }
 
 type (
@@ -40,6 +42,7 @@ type (
 		board       *model.Board
 		activeRuns  []gitboard.ActiveRun
 		diffs       []string
+		changes     []model.BoardChange
 		fetchErr    string
 		loadErr     string
 		unchanged   bool
@@ -87,6 +90,9 @@ type AppModel struct {
 	InitialErr     string
 	LastDiff       []string
 	LastDiffAt     time.Time
+	WebhookNote    string
+	WebhookNoteAt  time.Time
+	WebhookFailed  bool
 	LastSyncAt     time.Time
 	LocalSyncState gitboard.LocalSyncState
 	LocalSyncNote  string
@@ -168,6 +174,26 @@ func (m AppModel) Init() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+type webhookMsg struct {
+	note   string
+	failed bool
+	at     time.Time
+}
+
+func (m AppModel) postWebhookCmd(board *model.Board, changes []model.BoardChange) tea.Cmd {
+	if len(m.Opts.Webhooks) == 0 || len(changes) == 0 || board == nil {
+		return nil
+	}
+	endpoints := append([]webhook.Endpoint(nil), m.Opts.Webhooks...)
+	payload := webhook.NewPayload(board, changes, time.Now())
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		note, failed := webhook.FormatResults(webhook.Deliver(ctx, endpoints, payload))
+		return webhookMsg{note: note, failed: failed, at: time.Now()}
+	}
+}
+
 func tickCmd(interval time.Duration) tea.Cmd {
 	return tea.Tick(interval, func(time.Time) tea.Msg {
 		return tickMsg{}
@@ -212,7 +238,8 @@ func (m AppModel) triggerRefresh(force bool) tea.Cmd {
 		msg.board = payload.Board
 		msg.activeRuns = payload.ActiveRuns
 		if prevBoard != nil && payload.Board != nil {
-			msg.diffs = model.DiffBoards(prevBoard, payload.Board)
+			msg.changes = model.BoardChanges(prevBoard, payload.Board)
+			msg.diffs = model.SummarizeChanges(msg.changes)
 		}
 		return msg
 	}
@@ -270,6 +297,7 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.InitialErr = ""
 		m.ActiveRuns = msg.activeRuns
+		var notify tea.Cmd
 		if !msg.unchanged && msg.board != nil {
 			m.Board = gitboard.ApplyActiveRuns(msg.board, m.ActiveRuns)
 			if len(msg.diffs) > 0 {
@@ -280,12 +308,19 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.Mode == ModeDetail {
 				m.updateDetailLayout(false)
 			}
+			notify = m.postWebhookCmd(msg.board, msg.changes)
 		} else if m.Board != nil {
 			m.Board = gitboard.ApplyActiveRuns(m.Board, m.ActiveRuns)
 			if m.Mode == ModeDetail {
 				m.updateDetailLayout(false)
 			}
 		}
+		return m, notify
+
+	case webhookMsg:
+		m.WebhookNote = msg.note
+		m.WebhookNoteAt = msg.at
+		m.WebhookFailed = msg.failed
 		return m, nil
 
 	case tea.KeyMsg:
