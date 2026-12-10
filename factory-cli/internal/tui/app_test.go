@@ -240,21 +240,21 @@ func TestDetailHeaderStaysPinnedWhileScrolling(t *testing.T) {
 
 func TestRefreshPostsWebhook(t *testing.T) {
 	var got string
+	var posts int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		buf, _ := io.ReadAll(r.Body)
 		got = string(buf)
+		posts++
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	defer srv.Close()
 
-	ep, err := webhook.EndpointFromURL(srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ep := webhook.Endpoint{Repo: "acme/demo", Name: "grok", URL: srv.URL, Timeout: time.Second}
+	other := webhook.Endpoint{Repo: "other/repo", Name: "skip", URL: srv.URL, Timeout: time.Second}
 	b1 := makeBoardForTUI("sha1111", model.FolderReview)
 	b2 := makeBoardForTUI("sha2222", model.FolderReady)
 	changes := model.BoardChanges(b1, b2)
-	m := NewAppModel(Options{Webhooks: []webhook.Endpoint{ep}}, nil, b1, nil, nil)
+	m := NewAppModel(Options{Webhooks: []webhook.Endpoint{ep, other}}, nil, b1, nil, nil)
 	m.Width = 140
 	m.Height = 25
 	m.RefreshSeq = 1
@@ -271,13 +271,16 @@ func TestRefreshPostsWebhook(t *testing.T) {
 	}
 	msg := cmd()
 	note, ok := msg.(webhookMsg)
-	if !ok || note.failed {
+	if !ok || len(note.lines) != 1 || note.lines[0].failed {
 		t.Fatalf("webhook msg: %#v", msg)
 	}
 	updated, _ = updated.Update(note)
 	m = updated.(AppModel)
-	if !strings.Contains(m.View(), "webhook:") {
+	if !strings.Contains(m.View(), "webhook grok delivered") {
 		t.Fatalf("expected webhook status in header:\n%s", m.View())
+	}
+	if posts != 1 {
+		t.Fatalf("posts=%d, want only the matching repo", posts)
 	}
 	if !strings.Contains(got, "FT1 Search box moved review → ready") {
 		t.Fatalf("body: %s", got)

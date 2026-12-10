@@ -20,6 +20,7 @@ func TestParseConfigAndHeaders(t *testing.T) {
 	path := filepath.Join(dir, "config.toml")
 	body := `
 [[webhook]]
+repo = "coinpost/agent-skills"
 name = "grok"
 url = "https://agent.example/factory-bot/v1/channels/factory/board"
 token_header = "X-Agent-Alias-Token"
@@ -28,8 +29,15 @@ headers = ["X-Trace: ${TRACE_ID}"]
 timeout = "3s"
 
 [[webhook]]
+repo = "Coinpost/agent-skills"
+name = "grok"
 url = "http://127.0.0.1:3000/hook"
 token = "plain-token"
+
+[[webhook]]
+repo = "other/repo"
+name = "grok"
+url = "https://example.com/other"
 `
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -38,15 +46,21 @@ token = "plain-token"
 	if err != nil {
 		t.Fatal(err)
 	}
-	eps = DedupeNames(eps)
-	if len(eps) != 2 {
+	if len(eps) != 3 {
 		t.Fatalf("got %d endpoints", len(eps))
 	}
-	if eps[0].Name != "grok" || eps[0].Timeout != 3*time.Second || eps[0].TokenEnv != "GROK_ALIAS_TOKEN" {
+	if eps[0].Repo != "coinpost/agent-skills" || eps[0].Name != "grok" || eps[0].Timeout != 3*time.Second || eps[0].TokenEnv != "GROK_ALIAS_TOKEN" {
 		t.Fatalf("grok endpoint: %+v", eps[0])
 	}
-	if eps[1].Name != "127.0.0.1:3000" {
-		t.Fatalf("default name: %q", eps[1].Name)
+	if eps[1].Name != "grok#2" {
+		t.Fatalf("duplicate name in the same repo: %q", eps[1].Name)
+	}
+	if eps[2].Name != "grok" || eps[2].Repo != "other/repo" {
+		t.Fatalf("other repo endpoint: %+v", eps[2])
+	}
+	matched := MatchRepo(eps, "coinpost/agent-skills")
+	if len(matched) != 2 || matched[0].Name != "grok" || matched[1].Name != "grok#2" {
+		t.Fatalf("match: %+v", matched)
 	}
 
 	getenv := func(k string) string {
@@ -80,8 +94,11 @@ token = "plain-token"
 	if _, err := eps[0].HeaderMap(func(string) string { return "" }); err == nil {
 		t.Fatal("expected missing token env error")
 	}
-	if _, err := Parse([]byte("[[webhook]]\nurl = \"ftp://example.com/hook\"\n")); err == nil {
+	if _, err := Parse([]byte("[[webhook]]\nrepo = \"coinpost/agent-skills\"\nurl = \"ftp://example.com/hook\"\n")); err == nil {
 		t.Fatal("expected invalid scheme error")
+	}
+	if _, err := Parse([]byte("[[webhook]]\nurl = \"https://example.com/hook\"\n")); err == nil {
+		t.Fatal("expected missing repo error")
 	}
 }
 
@@ -102,15 +119,13 @@ func TestDeliverPostsGrokPayload(t *testing.T) {
 	t.Setenv("GROK_ALIAS_TOKEN", "alias-secret")
 	ep, err := Parse([]byte(`
 [[webhook]]
+repo = "acme/demo"
 name = "grok"
 url = "` + srv.URL + `"
 token_header = "X-Agent-Alias-Token"
 token_env = "GROK_ALIAS_TOKEN"
 `))
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := Validate(ep); err != nil {
 		t.Fatal(err)
 	}
 
@@ -134,9 +149,9 @@ token_env = "GROK_ALIAS_TOKEN"
 	if len(results) != 1 || results[0].Err != nil || results[0].Status != http.StatusAccepted {
 		t.Fatalf("results: %+v", results)
 	}
-	note, failed := FormatResults(results)
-	if failed || note != "webhook: grok 202" {
-		t.Fatalf("note=%q failed=%v", note, failed)
+	line, failed := StatusLine(results[0])
+	if failed || line != "webhook grok delivered" {
+		t.Fatalf("line=%q failed=%v", line, failed)
 	}
 	if gotHeader.Get("X-Agent-Alias-Token") != "alias-secret" {
 		t.Fatalf("token header %q", gotHeader.Get("X-Agent-Alias-Token"))
@@ -180,10 +195,10 @@ func TestDeliverContinuesAfterFailure(t *testing.T) {
 	}))
 	defer okSrv.Close()
 
-	eps := DedupeNames([]Endpoint{
-		{Name: "bad", URL: srv.URL, Timeout: time.Second},
-		{Name: "ok", URL: okSrv.URL, Timeout: time.Second},
-	})
+	eps := []Endpoint{
+		{Repo: "acme/demo", Name: "bad", URL: srv.URL, Timeout: time.Second},
+		{Repo: "acme/demo", Name: "ok", URL: okSrv.URL, Timeout: time.Second},
+	}
 	payload := NewPayload(nil, []model.BoardChange{{Action: model.ChangeUpdated, ID: "FT9", Folder: "new"}}, time.Unix(0, 0).UTC())
 	results := Deliver(context.Background(), eps, payload)
 	if results[0].Err == nil || results[0].Status != http.StatusUnauthorized {
@@ -192,7 +207,12 @@ func TestDeliverContinuesAfterFailure(t *testing.T) {
 	if results[1].Err != nil || results[1].Status != http.StatusNoContent {
 		t.Fatalf("ok result: %+v", results[1])
 	}
-	if _, failed := FormatResults(results); !failed {
-		t.Fatal("expected failed summary")
+	line, failed := StatusLine(results[0])
+	if !failed || !strings.Contains(line, "webhook bad failed:") || !strings.Contains(line, "nope") {
+		t.Fatalf("line=%q failed=%v", line, failed)
+	}
+	okLine, okFailed := StatusLine(results[1])
+	if okFailed || okLine != "webhook ok delivered" {
+		t.Fatalf("ok line=%q failed=%v", okLine, okFailed)
 	}
 }

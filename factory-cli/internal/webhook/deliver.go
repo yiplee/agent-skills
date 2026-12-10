@@ -55,16 +55,6 @@ func (e Endpoint) HeaderMap(getenv func(string) string) (map[string]string, erro
 	return headers, nil
 }
 
-// Validate resolves every endpoint's headers so missing tokens fail at startup.
-func Validate(endpoints []Endpoint) error {
-	for _, ep := range endpoints {
-		if _, err := ep.HeaderMap(os.Getenv); err != nil {
-			return fmt.Errorf("webhook %s: %w", ep.Name, err)
-		}
-	}
-	return nil
-}
-
 // Deliver POSTs payload to each endpoint. One failure does not stop the others.
 func Deliver(ctx context.Context, endpoints []Endpoint, payload Payload) []Result {
 	body, err := json.Marshal(payload)
@@ -82,26 +72,14 @@ func Deliver(ctx context.Context, endpoints []Endpoint, payload Payload) []Resul
 	return results
 }
 
-// FormatResults is a one-line TUI status for a delivery batch.
-func FormatResults(results []Result) (string, bool) {
-	if len(results) == 0 {
-		return "", false
+// StatusLine is the interactive status for one delivery.
+// Success is "webhook <name> delivered". Failure is "webhook <name> failed: <msg>".
+func StatusLine(r Result) (string, bool) {
+	if r.Err != nil {
+		msg := strings.Join(strings.Fields(r.Err.Error()), " ")
+		return fmt.Sprintf("webhook %s failed: %s", r.Name, msg), true
 	}
-	parts := make([]string, 0, len(results))
-	failed := false
-	for _, r := range results {
-		if r.Err != nil {
-			failed = true
-		}
-		if r.Status != 0 {
-			parts = append(parts, fmt.Sprintf("%s %d", r.Name, r.Status))
-			continue
-		}
-		if r.Err != nil {
-			parts = append(parts, r.Name+" failed")
-		}
-	}
-	return "webhook: " + strings.Join(parts, ", "), failed
+	return fmt.Sprintf("webhook %s delivered", r.Name), false
 }
 
 func deliverOne(ctx context.Context, ep Endpoint, commit string, body []byte) Result {

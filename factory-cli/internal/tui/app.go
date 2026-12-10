@@ -90,9 +90,7 @@ type AppModel struct {
 	InitialErr     string
 	LastDiff       []string
 	LastDiffAt     time.Time
-	WebhookNote    string
-	WebhookNoteAt  time.Time
-	WebhookFailed  bool
+	WebhookLines   []webhookLine
 	LastSyncAt     time.Time
 	LocalSyncState gitboard.LocalSyncState
 	LocalSyncNote  string
@@ -174,23 +172,34 @@ func (m AppModel) Init() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-type webhookMsg struct {
-	note   string
+type webhookLine struct {
+	text   string
 	failed bool
-	at     time.Time
+}
+
+type webhookMsg struct {
+	lines []webhookLine
 }
 
 func (m AppModel) postWebhookCmd(board *model.Board, changes []model.BoardChange) tea.Cmd {
-	if len(m.Opts.Webhooks) == 0 || len(changes) == 0 || board == nil {
+	if board == nil || len(changes) == 0 {
 		return nil
 	}
-	endpoints := append([]webhook.Endpoint(nil), m.Opts.Webhooks...)
+	endpoints := webhook.MatchRepo(m.Opts.Webhooks, board.GitHubSlug)
+	if len(endpoints) == 0 {
+		return nil
+	}
 	payload := webhook.NewPayload(board, changes, time.Now())
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		note, failed := webhook.FormatResults(webhook.Deliver(ctx, endpoints, payload))
-		return webhookMsg{note: note, failed: failed, at: time.Now()}
+		results := webhook.Deliver(ctx, endpoints, payload)
+		lines := make([]webhookLine, 0, len(results))
+		for _, r := range results {
+			text, failed := webhook.StatusLine(r)
+			lines = append(lines, webhookLine{text: text, failed: failed})
+		}
+		return webhookMsg{lines: lines}
 	}
 }
 
@@ -297,7 +306,7 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.InitialErr = ""
 		m.ActiveRuns = msg.activeRuns
-		var notify tea.Cmd
+		var webhookCmd tea.Cmd
 		if !msg.unchanged && msg.board != nil {
 			m.Board = gitboard.ApplyActiveRuns(msg.board, m.ActiveRuns)
 			if len(msg.diffs) > 0 {
@@ -308,19 +317,17 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.Mode == ModeDetail {
 				m.updateDetailLayout(false)
 			}
-			notify = m.postWebhookCmd(msg.board, msg.changes)
+			webhookCmd = m.postWebhookCmd(msg.board, msg.changes)
 		} else if m.Board != nil {
 			m.Board = gitboard.ApplyActiveRuns(m.Board, m.ActiveRuns)
 			if m.Mode == ModeDetail {
 				m.updateDetailLayout(false)
 			}
 		}
-		return m, notify
+		return m, webhookCmd
 
 	case webhookMsg:
-		m.WebhookNote = msg.note
-		m.WebhookNoteAt = msg.at
-		m.WebhookFailed = msg.failed
+		m.WebhookLines = msg.lines
 		return m, nil
 
 	case tea.KeyMsg:

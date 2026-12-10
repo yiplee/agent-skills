@@ -53,7 +53,7 @@ board = "web"                        # 默认值；web 由 board-pages.yml 发�
 
 新标签在最高的 `vX.Y.Z` 标签上把补丁号加一，没有时从 `v0.1.0` 开始。全部配置项见 [`factory.toml`](factory/references/factory.toml)。
 
-配套只读 CLI / TUI 管理工具位于 [`factory-cli`](factory-cli/README.md)（基于 Go + Bubble Tea），可在不切换工作区的前提下自动发现 `factory_board` 分支、查看各阶段任务与详情并后台自动刷新。配置一个或多个 webhook（例如 Grok bot 的 channel URL）后，任务在阶段之间移动或内容更新时，TUI 和 `factory-cli notify` 会把变更 POST 给这些 webhook。
+配套只读 CLI / TUI 管理工具位于 [`factory-cli`](factory-cli/README.md)（基于 Go + Bubble Tea），可在不切换工作区的前提下自动发现 `factory_board` 分支、查看各阶段任务与详情并后台自动刷新。在 `~/.config/factory-cli/config.toml` 里按仓库配置 webhook（例如 Grok bot 的 channel URL）后，刷新看到任务移动或内容更新时，会把变更 POST 给该仓库的全部 webhook，并在界面上显示送达或失败原因。
 
 ## 安装
 

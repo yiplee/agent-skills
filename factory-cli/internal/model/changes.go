@@ -29,7 +29,7 @@ type BoardChange struct {
 	Excerpt string `json:"excerpt,omitempty"`
 }
 
-// Summary is the short toast line used by the TUI and notify output.
+// Summary is the short toast line used by the TUI.
 func (c BoardChange) Summary() string {
 	switch c.Action {
 	case ChangeCreated:

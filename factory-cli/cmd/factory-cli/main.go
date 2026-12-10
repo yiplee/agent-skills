@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"factory-cli/internal/cli"
@@ -22,17 +20,15 @@ import (
 const version = "0.2.0"
 
 type globalOpts struct {
-	repoDir          string
-	branch           string
-	remote           string
-	interval         time.Duration
-	noFetch          bool
-	noPull           bool
-	rootDir          string
-	webhookURLs      []string
-	webhookConfig    string
-	webhookConfigSet bool
-	noWebhook        bool
+	repoDir    string
+	branch     string
+	remote     string
+	interval   time.Duration
+	noFetch    bool
+	noPull     bool
+	rootDir    string
+	configPath string
+	configSet  bool
 }
 
 func main() {
@@ -63,8 +59,6 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runShow(opts, rest, stdout)
 	case "branches":
 		return runBranches(opts, rest, stdout)
-	case "notify":
-		return runNotify(opts, rest, stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintf(stdout, "factory-cli %s\n", version)
 		return nil
@@ -145,25 +139,14 @@ func splitSubcommandAndGlobalFlags(args []string, opts *globalOpts) (string, []s
 				opts.rootDir = v
 				i = next
 				continue
-			case "--webhook":
+			case "--config":
 				v, next, err := takeFlagVal(args, i, val, hasEq, name)
 				if err != nil {
 					return "", nil, err
 				}
-				opts.webhookURLs = append(opts.webhookURLs, v)
+				opts.configPath = v
+				opts.configSet = true
 				i = next
-				continue
-			case "--webhook-config":
-				v, next, err := takeFlagVal(args, i, val, hasEq, name)
-				if err != nil {
-					return "", nil, err
-				}
-				opts.webhookConfig = v
-				opts.webhookConfigSet = true
-				i = next
-				continue
-			case "--no-webhook":
-				opts.noWebhook = true
 				continue
 			}
 		}
@@ -201,7 +184,7 @@ func runTUI(opts globalOpts, rest []string) error {
 		return err
 	}
 
-	endpoints, err := resolveWebhooks(opts)
+	endpoints, err := loadWebhooks(opts)
 	if err != nil {
 		return err
 	}
@@ -303,52 +286,12 @@ func runShow(opts globalOpts, rest []string, stdout io.Writer) error {
 	return cli.RenderItemDetail(stdout, board, item, *asJSON)
 }
 
-func runNotify(opts globalOpts, rest []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("notify", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	if err := fs.Parse(rest); err != nil {
-		return err
+func loadWebhooks(opts globalOpts) ([]webhook.Endpoint, error) {
+	path := opts.configPath
+	if !opts.configSet {
+		path = webhook.DefaultConfigPath()
 	}
-	endpoints, err := resolveWebhooks(opts)
-	if err != nil {
-		return err
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	repoRoot, candidates, err := resolveRepoAndCandidates(ctx, opts)
-	if err != nil {
-		return err
-	}
-	candidate := candidates[0]
-	load := func(ctx context.Context) (*model.Board, error) {
-		_ = gitboard.SyncBranch(ctx, repoRoot, candidate, opts.remote, opts.noFetch, opts.noPull)
-		return gitboard.LoadSnapshot(ctx, repoRoot, candidate, time.Now())
-	}
-	return cli.RunNotify(ctx, opts.interval, endpoints, load, stdout, stderr)
-}
-
-func resolveWebhooks(opts globalOpts) ([]webhook.Endpoint, error) {
-	if opts.noWebhook {
-		return nil, nil
-	}
-	path, explicit := webhook.ResolveConfigPath(opts.webhookConfig, opts.webhookConfigSet)
-	fromFile, err := webhook.Load(path, explicit)
-	if err != nil {
-		return nil, err
-	}
-	fromFlags := make([]webhook.Endpoint, 0, len(opts.webhookURLs))
-	for _, raw := range opts.webhookURLs {
-		ep, err := webhook.EndpointFromURL(raw)
-		if err != nil {
-			return nil, err
-		}
-		fromFlags = append(fromFlags, ep)
-	}
-	endpoints := webhook.DedupeNames(append(fromFile, fromFlags...))
-	if err := webhook.Validate(endpoints); err != nil {
-		return nil, err
-	}
-	return endpoints, nil
+	return webhook.Load(path, opts.configSet)
 }
 
 func runBranches(opts globalOpts, rest []string, stdout io.Writer) error {
@@ -384,20 +327,17 @@ Usage:
   factory-cli [flags] status [options]    Print stage summary and items (alias: ls)
   factory-cli [flags] show <ID> [--json]  Print item metadata, trail, and thread
   factory-cli [flags] branches [--json]   List discovered factory branches
-  factory-cli [flags] notify              Watch the board and POST task changes to webhooks
   factory-cli version                     Print version
 
 Global Flags:
   -C, --repo <path>        Repository path (default: .)
   -b, --branch <name>      Explicit factory branch ref/name to track
   -r, --remote <name>      Preferred remote name (default: origin)
-  -i, --interval <dur>     Auto-refresh interval (default: 30s, 0 disables the TUI timer)
+  -i, --interval <dur>     Auto-refresh interval for TUI (default: 30s, 0 disables)
       --no-fetch           Read local git refs only without running git fetch
       --no-pull            Fetch remote without auto fast-forwarding local branch
       --root <path>        Override factory runtime root for active lock detection
-      --webhook <url>      Webhook URL to POST on task moves and updates (repeatable)
-      --webhook-config <p> Webhook config file (default: ~/.config/factory-cli/config.toml)
-      --no-webhook         Ignore configured webhooks
+      --config <path>      Config file (default: ~/.config/factory-cli/config.toml)
 
 Status Options:
       --stage <folder>     Filter by folder (backlog, new, review, ready, done, stop)

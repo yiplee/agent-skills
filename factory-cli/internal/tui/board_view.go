@@ -91,13 +91,6 @@ func (m AppModel) renderHeader(width int) string {
 	if len(m.LastDiff) > 0 && time.Since(m.LastDiffAt) < 20*time.Second {
 		line2Parts = append(line2Parts, styleOK.Render("updated: "+truncateRunes(strings.Join(m.LastDiff, ", "), 36)))
 	}
-	if m.WebhookNote != "" && time.Since(m.WebhookNoteAt) < 20*time.Second {
-		noteStyle := styleOK
-		if m.WebhookFailed {
-			noteStyle = styleStop
-		}
-		line2Parts = append(line2Parts, noteStyle.Render(truncateRunes(m.WebhookNote, 42)))
-	}
 	if m.LocalSyncNote != "" {
 		switch m.LocalSyncState {
 		case gitboard.LocalSyncFastFwd:
@@ -111,8 +104,20 @@ func (m AppModel) renderHeader(width int) string {
 		}
 	}
 	line2 := strings.Join(line2Parts, styleMuted.Render(" · "))
+	lines := []string{line1, line2}
+	limit := width - 2
+	if limit < 8 {
+		limit = 8
+	}
+	for _, wl := range m.WebhookLines {
+		noteStyle := styleOK
+		if wl.failed {
+			noteStyle = styleStop
+		}
+		lines = append(lines, noteStyle.Render(truncateRunes(wl.text, limit)))
+	}
 
-	return styleHeaderBox.Width(width).Render(line1 + "\n" + line2)
+	return styleHeaderBox.Width(width).Render(strings.Join(lines, "\n"))
 }
 
 func (m AppModel) renderStageTabs(width int) string {

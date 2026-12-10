@@ -14,8 +14,8 @@ Go CLI and interactive TUI for inspecting a repository's `factory_board` branch 
    - Interactive TUI with stage tabs, gate highlights (`[!]`), `mine` filter, `stop/` toggle, live search (`/`), and full thread viewer with review verdict / `[P0]`–`[P3]` highlighting.
    - Non-interactive `status`, `show <ID>`, and `branches` commands (with `--json`).
 3. **Webhook notifications**
-   - Configure one or more HTTP webhooks, including a Grok bot channel URL.
-   - When a task moves between folders or its content changes, the TUI and `notify` POST a JSON body whose `message` field is ready for `send()`.
+   - Configure one or more webhooks per repository in `~/.config/factory-cli/config.toml` (`--config` overrides the path), including a Grok bot channel URL.
+   - When a refresh sees a task move or content change, POST every webhook configured for that repository. The header shows `webhook <name> delivered` or `webhook <name> failed: <message>`.
 4. **Automatic branch refresh & safe local fast-forward**
    - Background `git fetch <remote> <branch>` on a configurable interval (default `30s`) with commit-SHA change detection, cursor preservation across folder moves, and offline fallback warnings.
    - When a matching local factory branch exists and is strictly behind remote:
@@ -54,9 +54,8 @@ factory-cli status --json
 factory-cli show FT16
 factory-cli branches
 
-# POST task moves and content updates to one or more webhooks
-factory-cli --webhook https://agent.example/factory-bot/v1/channels/factory/board notify
-factory-cli --webhook-config ~/.config/factory-cli/config.toml notify
+# Use a config other than ~/.config/factory-cli/config.toml
+factory-cli --config ./factory-cli.toml
 ```
 
 ## TUI Keybindings
@@ -77,16 +76,17 @@ factory-cli --webhook-config ~/.config/factory-cli/config.toml notify
 
 ## Webhooks
 
-Webhooks are optional. The interactive TUI and `factory-cli notify` both deliver them. `notify` is the headless watcher: it polls on `-i` (default `30s`), treats the first snapshot as a baseline, and POSTs later task changes until interrupted. Running `notify` and the TUI together delivers each change twice.
+Webhooks are optional and run inside the interactive board. On each refresh that contains task changes, factory-cli POSTs every webhook whose `repo` matches the current `owner/name`. The header keeps one line per webhook: `webhook grok delivered`, or `webhook grok failed: <message>`.
 
 A task change is a move between folders (`new` → `review`) or a content update (title, round, branch, source, problems, or section text). Lock indicators and an unchanged commit do not send a webhook.
 
 ### Config
 
-Default file: `~/.config/factory-cli/config.toml` (`$XDG_CONFIG_HOME/factory-cli/config.toml` when that variable is set). A missing default file leaves webhooks off. `FACTORY_CLI_CONFIG` or `--webhook-config` selects another file, and that file must exist. Repeat `--webhook <url>` to add URLs that need no auth header. `--no-webhook` disables delivery for that process.
+`--config` selects the file. The default is `~/.config/factory-cli/config.toml`. A missing default file leaves webhooks off. An explicit `--config` path must exist. Each webhook names one repository, and one repository can have several webhooks.
 
 ```toml
 [[webhook]]
+repo = "coinpost/agent-skills"
 name = "grok"
 url = "https://agent.example/factory-bot/v1/channels/factory/board"
 token_header = "X-Agent-Alias-Token"
@@ -94,13 +94,14 @@ token_env = "GROK_ALIAS_TOKEN"
 timeout = "10s"
 
 [[webhook]]
+repo = "coinpost/agent-skills"
 name = "local"
 url = "http://127.0.0.1:3000/factory-bot/v1/channels/factory/board"
 token_env = "GROK_WEBHOOK_TOKEN"
 headers = ["X-Trace: ${TRACE_ID}"]
 ```
 
-`token_env` is read at startup. An unset variable stops factory-cli before it watches or opens the TUI. A later HTTP or network failure is reported for that webhook, and the other webhooks are still called. When `token_header` is omitted or `Authorization`, the value is sent as `Authorization: Bearer <token>`. Any other header name is sent as-is, which is what a hosted Grok alias expects for `X-Agent-Alias-Token`. Header values may reference `${ENV_NAME}`. Put secrets in the environment, not in the URL.
+`repo` is `owner/name`, matched to the GitHub remote of the repository you opened. `token_env` is read when that webhook is sent. A missing variable or HTTP error is shown as `failed:` for that webhook, and the other matching webhooks are still called. When `token_header` is omitted or `Authorization`, the value is sent as `Authorization: Bearer <token>`. Any other header name is sent as-is, which is what a hosted Grok alias expects for `X-Agent-Alias-Token`. Header values may reference `${ENV_NAME}`. Put secrets in the environment, not in the URL.
 
 ### Payload
 

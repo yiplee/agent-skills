@@ -14,8 +14,9 @@ import (
 
 const DefaultTimeout = 10 * time.Second
 
-// Endpoint is one configured webhook destination.
+// Endpoint is one configured webhook destination for a single repository.
 type Endpoint struct {
+	Repo        string
 	Name        string
 	URL         string
 	TokenHeader string
@@ -36,6 +37,7 @@ type fileConfig struct {
 }
 
 type fileEndpoint struct {
+	Repo        string   `toml:"repo"`
 	Name        string   `toml:"name"`
 	URL         string   `toml:"url"`
 	TokenHeader string   `toml:"token_header"`
@@ -47,29 +49,14 @@ type fileEndpoint struct {
 
 var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
-// DefaultConfigPath is ~/.config/factory-cli/config.toml, or the XDG config path.
-// A missing default file disables webhooks. FACTORY_CLI_CONFIG is handled by ResolveConfigPath.
+// DefaultConfigPath is ~/.config/factory-cli/config.toml.
+// A missing default file leaves webhooks off.
 func DefaultConfigPath() string {
-	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-		return filepath.Join(xdg, "factory-cli", "config.toml")
-	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return ""
 	}
 	return filepath.Join(home, ".config", "factory-cli", "config.toml")
-}
-
-// ResolveConfigPath picks the config file. An explicit flag or FACTORY_CLI_CONFIG
-// is required to exist. The default path may be absent.
-func ResolveConfigPath(flag string, flagSet bool) (path string, explicit bool) {
-	if flagSet {
-		return strings.TrimSpace(flag), true
-	}
-	if p := strings.TrimSpace(os.Getenv("FACTORY_CLI_CONFIG")); p != "" {
-		return p, true
-	}
-	return DefaultConfigPath(), false
 }
 
 // Load reads a webhook config file. A missing file is empty unless explicit is set.
@@ -109,19 +96,25 @@ func Parse(data []byte) ([]Endpoint, error) {
 		}
 		out = append(out, ep)
 	}
-	return out, nil
+	return DedupeNames(out), nil
 }
 
-// EndpointFromURL builds an endpoint with no auth headers.
-func EndpointFromURL(raw string) (Endpoint, error) {
-	ep := Endpoint{URL: strings.TrimSpace(raw), Timeout: DefaultTimeout}
-	if err := ep.normalize(); err != nil {
-		return Endpoint{}, err
+// MatchRepo returns the webhooks configured for repo (owner/name).
+func MatchRepo(endpoints []Endpoint, repo string) []Endpoint {
+	want := normalizeRepo(repo)
+	if want == "" {
+		return nil
 	}
-	return ep, nil
+	var out []Endpoint
+	for _, ep := range endpoints {
+		if normalizeRepo(ep.Repo) == want {
+			out = append(out, ep)
+		}
+	}
+	return out
 }
 
-// DedupeNames assigns a unique display name to each endpoint.
+// DedupeNames assigns a unique display name within each repository.
 func DedupeNames(in []Endpoint) []Endpoint {
 	used := make(map[string]bool, len(in))
 	out := make([]Endpoint, len(in))
@@ -131,24 +124,39 @@ func DedupeNames(in []Endpoint) []Endpoint {
 			base = "webhook"
 		}
 		name := base
-		if used[name] {
+		key := normalizeRepo(ep.Repo) + "\x00" + name
+		if used[key] {
 			for n := 2; ; n++ {
 				candidate := fmt.Sprintf("%s#%d", base, n)
-				if !used[candidate] {
+				key = normalizeRepo(ep.Repo) + "\x00" + candidate
+				if !used[key] {
 					name = candidate
 					break
 				}
 			}
 		}
-		used[name] = true
+		used[key] = true
 		ep.Name = name
 		out[i] = ep
 	}
 	return out
 }
 
+func normalizeRepo(repo string) string {
+	return strings.ToLower(strings.Trim(strings.TrimSpace(repo), "/"))
+}
+
+func validateRepo(repo string) error {
+	owner, name, ok := strings.Cut(normalizeRepo(repo), "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return fmt.Errorf("repo must be owner/name, got %q", repo)
+	}
+	return nil
+}
+
 func (raw fileEndpoint) endpoint() (Endpoint, error) {
 	ep := Endpoint{
+		Repo:        strings.TrimSpace(raw.Repo),
 		Name:        strings.TrimSpace(raw.Name),
 		URL:         strings.TrimSpace(raw.URL),
 		TokenHeader: strings.TrimSpace(raw.TokenHeader),
@@ -172,6 +180,9 @@ func (raw fileEndpoint) endpoint() (Endpoint, error) {
 			return Endpoint{}, err
 		}
 		ep.Headers = append(ep.Headers, parsed)
+	}
+	if err := validateRepo(ep.Repo); err != nil {
+		return Endpoint{}, err
 	}
 	if err := ep.normalize(); err != nil {
 		return Endpoint{}, err
